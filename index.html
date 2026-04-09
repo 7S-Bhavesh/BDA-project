@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>SocialGraph — Cassandra Social Network Dashboard</title>
+  <meta name="description" content="Real-time social network data explorer powered by Apache Cassandra. View users, posts, timelines, and trending hashtags."/>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <style>
+    /* ── CSS Reset & Variables ──────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg-0:     #06070d;
+      --bg-1:     #0e1121;
+      --bg-2:     #141828;
+      --bg-3:     #1c2235;
+      --bg-card:  rgba(20,24,40,0.85);
+      --border:   rgba(255,255,255,0.06);
+      --border-hi:rgba(139,92,246,0.4);
+
+      --accent:   #7c3aed;
+      --accent-2: #a855f7;
+      --accent-3: #ec4899;
+      --teal:     #06b6d4;
+      --green:    #10b981;
+      --amber:    #f59e0b;
+      --red:      #ef4444;
+
+      --text-1: #f1f5f9;
+      --text-2: #94a3b8;
+      --text-3: #475569;
+
+      --radius: 14px;
+      --radius-sm: 8px;
+      --shadow: 0 4px 30px rgba(0,0,0,0.5);
+      --glow:   0 0 40px rgba(124,58,237,0.15);
+
+      --font: 'Inter', sans-serif;
+      --mono: 'JetBrains Mono', monospace;
+    }
+
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--font);
+      background: var(--bg-0);
+      color: var(--text-1);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Scrollbar ─────────────────────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: var(--bg-1); }
+    ::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 99px; }
+
+    /* ── Animated Gradient Background ──────────────────────────────────────── */
+    body::before {
+      content: '';
+      position: fixed; inset: 0;
+      background:
+        radial-gradient(ellipse 900px 600px at 0% 0%,   rgba(124,58,237,0.08) 0%, transparent 70%),
+        radial-gradient(ellipse 700px 500px at 100% 100%, rgba(236,72,153,0.06) 0%, transparent 70%),
+        radial-gradient(ellipse 600px 400px at 50% 50%,  rgba(6,182,212,0.04)  0%, transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ── Layout ─────────────────────────────────────────────────────────────── */
+    .app { position: relative; z-index: 1; display: flex; flex-direction: column; min-height: 100vh; }
+
+    /* ── Header ─────────────────────────────────────────────────────────────── */
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 32px; height: 64px;
+      background: rgba(14,17,33,0.9);
+      backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 100;
+    }
+    .logo {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 1.2rem; font-weight: 800; letter-spacing: -0.03em;
+    }
+    .logo-icon {
+      width: 32px; height: 32px; border-radius: 8px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-3));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1rem;
+    }
+    .logo span { color: var(--accent-2); }
+    .header-right { display: flex; align-items: center; gap: 12px; }
+    .cassandra-badge {
+      display: flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 99px;
+      background: rgba(124,58,237,0.12); border: 1px solid var(--border-hi);
+      font-size: 0.75rem; color: var(--accent-2); font-family: var(--mono);
+    }
+    .dot-live {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.5;transform:scale(1.3)} }
+
+    /* ── API Status ──────────────────────────────────────────────────────────── */
+    .api-status { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text-2); }
+    .api-status .status-dot { width:8px;height:8px;border-radius:50%; }
+    .api-status.connected .status-dot { background: var(--green); box-shadow:0 0 6px var(--green); }
+    .api-status.disconnected .status-dot { background: var(--red); }
+    .api-status.checking .status-dot { background: var(--amber); animation: pulse 1s infinite; }
+
+    /* ── Main Grid ───────────────────────────────────────────────────────────── */
+    main { flex: 1; padding: 28px 32px; display: flex; flex-direction: column; gap: 24px; }
+
+    /* ── Stat Cards ──────────────────────────────────────────────────────────── */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+    }
+    .stat-card {
+      background: var(--bg-card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      display: flex; align-items: center; gap: 16px;
+      transition: border-color 0.25s, transform 0.25s, box-shadow 0.25s;
+      cursor: default;
+    }
+    .stat-card:hover {
+      border-color: var(--border-hi);
+      transform: translateY(-2px);
+      box-shadow: var(--glow);
+    }
+    .stat-icon {
+      width: 48px; height: 48px; border-radius: 12px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.4rem; flex-shrink: 0;
+    }
+    .stat-icon.purple { background: rgba(124,58,237,0.15); }
+    .stat-icon.teal   { background: rgba(6,182,212,0.15); }
+    .stat-icon.pink   { background: rgba(236,72,153,0.15); }
+    .stat-icon.green  { background: rgba(16,185,129,0.15); }
+    .stat-label { font-size: 0.78rem; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
+    .stat-value { font-size: 1.85rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
+    .stat-value.purple { color: var(--accent-2); }
+    .stat-value.teal   { color: var(--teal); }
+    .stat-value.pink   { color: var(--accent-3); }
+    .stat-value.green  { color: var(--green); }
+
+    /* ── Section Title ───────────────────────────────────────────────────────── */
+    .section-title {
+      font-size: 0.8rem; font-weight: 600; color: var(--text-2);
+      text-transform: uppercase; letter-spacing: 0.1em;
+      display: flex; align-items: center; gap: 8px; margin-bottom: 12px;
+    }
+    .section-title::before {
+      content: '';
+      width: 3px; height: 14px; border-radius: 2px;
+      background: linear-gradient(to bottom, var(--accent), var(--accent-3));
+    }
+
+    /* ── Content Grid ────────────────────────────────────────────────────────── */
+    .content-grid {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 20px;
+    }
+    @media (max-width: 1100px) { .content-grid { grid-template-columns: 1fr; } }
+
+    /* ── Panel ────────────────────────────────────────────────────────────────── */
+    .panel {
+      background: var(--bg-card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .panel-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .panel-title { font-size: 0.9rem; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .panel-title .icon { font-size: 1rem; }
+    .panel-body { padding: 16px; max-height: 460px; overflow-y: auto; }
+
+    /* ── User Selector ───────────────────────────────────────────────────────── */
+    .user-select-wrap { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; gap: 10px; align-items: center; }
+    select, input[type="text"] {
+      background: var(--bg-2); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); color: var(--text-1);
+      padding: 8px 12px; font-size: 0.85rem; font-family: var(--font);
+      outline: none; transition: border-color 0.2s;
+    }
+    select { flex: 1; cursor: pointer; }
+    select:focus, input:focus { border-color: var(--border-hi); }
+    select option { background: var(--bg-2); }
+
+    /* ── Tab Bar ──────────────────────────────────────────────────────────────── */
+    .tab-bar { display: flex; padding: 12px 16px; gap: 6px; border-bottom: 1px solid var(--border); }
+    .tab-btn {
+      padding: 6px 14px; border-radius: 99px;
+      background: none; border: 1px solid transparent;
+      color: var(--text-2); font-size: 0.8rem; font-family: var(--font);
+      cursor: pointer; font-weight: 500; transition: all 0.2s;
+    }
+    .tab-btn:hover { color: var(--text-1); background: rgba(255,255,255,0.04); }
+    .tab-btn.active {
+      background: rgba(124,58,237,0.2);
+      border-color: var(--border-hi);
+      color: var(--accent-2);
+    }
+
+    /* ── Post Card ───────────────────────────────────────────────────────────── */
+    .post-card {
+      padding: 14px; border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(30,36,60,0.5);
+      margin-bottom: 10px;
+      transition: border-color 0.2s, transform 0.2s;
+      animation: fadeIn 0.35s ease;
+    }
+    .post-card:hover { border-color: rgba(124,58,237,0.3); transform: translateX(2px); }
+    @keyframes fadeIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+    .post-author { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .avatar {
+      width: 32px; height: 32px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-3));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.8rem; font-weight: 700; flex-shrink: 0;
+      color: #fff;
+    }
+    .author-name { font-size: 0.85rem; font-weight: 600; }
+    .post-time { font-size: 0.72rem; color: var(--text-3); margin-left: auto; }
+    .post-content { font-size: 0.88rem; line-height: 1.55; color: var(--text-1); margin-bottom: 8px; }
+    .post-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+    .tag {
+      font-size: 0.72rem; font-family: var(--mono);
+      padding: 2px 8px; border-radius: 99px;
+      background: rgba(124,58,237,0.15); color: var(--accent-2);
+      border: 1px solid rgba(124,58,237,0.25); cursor: pointer;
+      transition: background 0.2s;
+    }
+    .tag:hover { background: rgba(124,58,237,0.3); }
+    .post-meta { display: flex; gap: 14px; }
+    .post-meta span { font-size: 0.75rem; color: var(--text-3); display: flex; align-items: center; gap: 3px; }
+
+    /* ── Trending Hashtags ───────────────────────────────────────────────────── */
+    .hashtag-item {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; border-radius: 10px;
+      background: rgba(30,36,60,0.5); border: 1px solid var(--border);
+      margin-bottom: 8px; cursor: pointer;
+      transition: all 0.2s; animation: fadeIn 0.4s ease;
+    }
+    .hashtag-item:hover {
+      border-color: var(--border-hi);
+      background: rgba(124,58,237,0.1);
+    }
+    .hashtag-name { font-family: var(--mono); font-size: 0.85rem; color: var(--accent-2); font-weight: 500; }
+    .hashtag-count { font-size: 0.75rem; color: var(--text-2); }
+    .hashtag-bar { width: 60px; height: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; margin: 0 10px; }
+    .hashtag-bar-fill { height: 100%; background: linear-gradient(to right, var(--accent), var(--accent-3)); border-radius: 2px; transition: width 0.6s ease; }
+    .hashtag-rank { font-size: 0.7rem; color: var(--text-3); font-family: var(--mono); width: 18px; text-align: right; }
+
+    /* ── User List ───────────────────────────────────────────────────────────── */
+    .user-item {
+      display: flex; align-items: center; gap: 10px; padding: 10px;
+      border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(30,36,60,0.5); margin-bottom: 8px;
+      cursor: pointer; transition: all 0.2s; animation: fadeIn 0.35s ease;
+    }
+    .user-item:hover { border-color: var(--border-hi); background: rgba(124,58,237,0.08); }
+    .user-info { flex: 1; min-width: 0; }
+    .user-name { font-size: 0.85rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .user-meta { font-size: 0.72rem; color: var(--text-3); }
+    .user-stats { display: flex; gap: 10px; font-size: 0.72rem; color: var(--text-2); flex-shrink: 0; }
+    .user-stats span { display: flex; align-items: center; gap: 3px; }
+
+    /* ── Activity Feed ───────────────────────────────────────────────────────── */
+    .activity-item {
+      display: flex; align-items: flex-start; gap: 10px; padding: 10px;
+      border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(30,36,60,0.5); margin-bottom: 8px; animation: fadeIn 0.35s ease;
+    }
+    .activity-icon { font-size: 1.1rem; flex-shrink: 0; line-height: 1.4; }
+    .activity-msg { font-size: 0.82rem; color: var(--text-2); line-height: 1.45; }
+    .activity-time { font-size: 0.7rem; color: var(--text-3); margin-top: 2px; }
+
+    /* ── Followers Panel ─────────────────────────────────────────────────────── */
+    .follower-item {
+      display: flex; align-items: center; gap: 10px; padding: 8px;
+      border-radius: 8px; margin-bottom: 6px; animation: fadeIn 0.3s ease;
+      transition: background 0.2s;
+    }
+    .follower-item:hover { background: rgba(255,255,255,0.04); }
+    .follower-name { font-size: 0.82rem; font-weight: 500; }
+    .follower-time { font-size: 0.7rem; color: var(--text-3); margin-left: auto; }
+
+    /* ── Schema Viewer ───────────────────────────────────────────────────────── */
+    .schema-overview { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media(max-width:900px){ .schema-overview { grid-template-columns: 1fr; } }
+    .schema-table {
+      border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+      animation: fadeIn 0.4s ease;
+    }
+    .schema-table-header {
+      padding: 10px 14px;
+      background: rgba(124,58,237,0.12);
+      font-size: 0.82rem; font-weight: 700; font-family: var(--mono);
+      color: var(--accent-2); display: flex; align-items: center; gap: 6px;
+    }
+    .schema-col {
+      padding: 7px 14px; border-top: 1px solid var(--border);
+      display: flex; align-items: center; gap: 8px; font-size: 0.78rem;
+    }
+    .col-name { font-family: var(--mono); color: var(--text-1); flex: 1; }
+    .col-type { font-family: var(--mono); font-size: 0.7rem; color: var(--teal); }
+    .pk-badge {
+      font-size: 0.62rem; padding: 1px 5px; border-radius: 4px;
+      background: rgba(245,158,11,0.15); color: var(--amber);
+      border: 1px solid rgba(245,158,11,0.3); font-family: var(--mono);
+    }
+    .ck-badge {
+      font-size: 0.62rem; padding: 1px 5px; border-radius: 4px;
+      background: rgba(6,182,212,0.12); color: var(--teal);
+      border: 1px solid rgba(6,182,212,0.3); font-family: var(--mono);
+    }
+
+    /* ── Loading / Empty ─────────────────────────────────────────────────────── */
+    .loading-spinner {
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 32px; color: var(--text-3); font-size: 0.85rem;
+    }
+    .spinner {
+      width: 20px; height: 20px; border-radius: 50%;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .empty { text-align: center; padding: 32px; color: var(--text-3); font-size: 0.85rem; }
+
+    /* ── Bottom Nav ──────────────────────────────────────────────────────────── */
+    nav.bottom {
+      display: flex; gap: 4px; padding: 12px 32px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-btn {
+      padding: 9px 18px; border-radius: var(--radius-sm);
+      background: none; border: none; color: var(--text-2);
+      font-size: 0.83rem; font-family: var(--font); font-weight: 500;
+      cursor: pointer; transition: all 0.2s; display: flex; align-items: center; gap: 6px;
+    }
+    .nav-btn:hover { color: var(--text-1); background: rgba(255,255,255,0.04); }
+    .nav-btn.active { color: var(--accent-2); background: rgba(124,58,237,0.12); }
+
+    /* ── Toast ─────────────────────────────────────────────────────────────────── */
+    #toast {
+      position: fixed; bottom: 24px; right: 24px;
+      background: var(--bg-card); border: 1px solid var(--border-hi);
+      border-radius: var(--radius-sm); padding: 12px 18px;
+      font-size: 0.83rem; color: var(--text-1);
+      backdrop-filter: blur(12px); box-shadow: var(--shadow);
+      transform: translateY(80px); opacity: 0;
+      transition: all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+      z-index: 9999; max-width: 300px;
+    }
+    #toast.show { transform: translateY(0); opacity: 1; }
+
+    /* ── CQL Query Box ────────────────────────────────────────────────────────── */
+    .cql-box {
+      background: var(--bg-1); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: 14px 16px;
+      font-family: var(--mono); font-size: 0.8rem; color: var(--teal);
+      line-height: 1.6; margin-top: 12px; white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .cql-keyword { color: #e879f9; }
+    .cql-table   { color: #34d399; }
+    .cql-value   { color: #fbbf24; }
+
+    /* ── Page Views ─────────────────────────────────────────────────────────── */
+    .page { display: none; }
+    .page.active { display: block; }
+  </style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Header -->
+  <header>
+    <div class="logo">
+      <div class="logo-icon">🌐</div>
+      Social<span>Graph</span>
+    </div>
+    <div class="header-right">
+      <div class="cassandra-badge">
+        <div class="dot-live"></div>
+        Apache Cassandra
+      </div>
+      <div class="api-status checking" id="apiStatus">
+        <div class="status-dot"></div>
+        <span id="apiStatusText">Connecting…</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Navigation -->
+  <nav class="bottom">
+    <button class="nav-btn active" id="navOverview" onclick="switchPage('overview')">📊 Overview</button>
+    <button class="nav-btn" id="navUsers"    onclick="switchPage('users')">👥 Users</button>
+    <button class="nav-btn" id="navTimeline" onclick="switchPage('timeline')">📰 Timeline</button>
+    <button class="nav-btn" id="navHashtags" onclick="switchPage('hashtags')">🔥 Trending</button>
+    <button class="nav-btn" id="navSchema"   onclick="switchPage('schema')">🗄️ Schema</button>
+  </nav>
+
+  <main>
+
+    <!-- ═══════════ PAGE: OVERVIEW ═══════════ -->
+    <div class="page active" id="page-overview">
+
+      <!-- Stats Row -->
+      <div class="stats-grid" id="statsGrid">
+        <div class="stat-card">
+          <div class="stat-icon purple">👤</div>
+          <div>
+            <div class="stat-label">Total Users</div>
+            <div class="stat-value purple" id="statUsers">—</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon teal">📝</div>
+          <div>
+            <div class="stat-label">Total Posts</div>
+            <div class="stat-value teal" id="statPosts">—</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon pink">🔗</div>
+          <div>
+            <div class="stat-label">Follow Links</div>
+            <div class="stat-value pink" id="statFollows">—</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon green">#️⃣</div>
+          <div>
+            <div class="stat-label">Unique Hashtags</div>
+            <div class="stat-value green" id="statHashtags">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="content-grid">
+
+        <!-- Recent Posts -->
+        <div>
+          <div class="section-title">Recent Posts (Global Feed)</div>
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="icon">📰</span> Latest Activity</div>
+              <button class="tab-btn" onclick="loadGlobalFeed()" style="padding:4px 12px;">Refresh</button>
+            </div>
+            <div class="panel-body" id="globalFeed">
+              <div class="loading-spinner"><div class="spinner"></div> Loading posts…</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Sidebar -->
+        <div style="display:flex;flex-direction:column;gap:20px;">
+
+          <!-- Trending Hashtags -->
+          <div>
+            <div class="section-title">Trending Now</div>
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title"><span class="icon">🔥</span> Top Hashtags</div>
+              </div>
+              <div class="panel-body" id="trendingPanel" style="max-height:220px;">
+                <div class="loading-spinner"><div class="spinner"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Database Info -->
+          <div>
+            <div class="section-title">Cassandra Query</div>
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title"><span class="icon">⚡</span> Last Executed CQL</div>
+              </div>
+              <div style="padding:12px 16px;">
+                <div class="cql-box" id="lastCql">SELECT * FROM posts LIMIT 30;</div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════ PAGE: USERS ═══════════ -->
+    <div class="page" id="page-users">
+      <div class="section-title">All Users</div>
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">👥</span> Registered Users</div>
+          <button class="tab-btn" onclick="loadUsers()" style="padding:4px 12px;">Refresh</button>
+        </div>
+        <div class="panel-body" style="max-height:600px;" id="usersPanel">
+          <div class="loading-spinner"><div class="spinner"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════ PAGE: TIMELINE ═══════════ -->
+    <div class="page" id="page-timeline">
+      <div class="section-title">User Timeline & Profile</div>
+      <div class="content-grid">
+
+        <div>
+          <div class="panel" style="margin-bottom:20px;">
+            <div class="user-select-wrap">
+              <span style="font-size:0.82rem;color:var(--text-2);flex-shrink:0;">Select User:</span>
+              <select id="userSelectTimeline" onchange="onUserChange()">
+                <option value="">— loading users —</option>
+              </select>
+            </div>
+
+            <!-- Tab bar -->
+            <div class="tab-bar">
+              <button class="tab-btn active" id="tabPosts"    onclick="switchTab('posts')">📝 Posts</button>
+              <button class="tab-btn" id="tabTimeline" onclick="switchTab('timeline')">🏠 Timeline</button>
+              <button class="tab-btn" id="tabActivity" onclick="switchTab('activity')">🔔 Activity</button>
+            </div>
+
+            <div class="panel-body" style="max-height:500px;" id="timelineContent">
+              <div class="empty">Select a user to view their data</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- User Profile Card + Followers -->
+        <div style="display:flex;flex-direction:column;gap:16px;">
+          <div class="panel" id="profileCard">
+            <div class="panel-header">
+              <div class="panel-title"><span class="icon">👤</span> Profile</div>
+            </div>
+            <div style="padding:16px;">
+              <div class="empty" id="profileEmpty">Select a user</div>
+              <div id="profileData" style="display:none;"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="icon">🔗</span> Followers</div>
+            </div>
+            <div class="panel-body" style="max-height:250px;" id="followersPanel">
+              <div class="empty">—</div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ═══════════ PAGE: HASHTAGS ═══════════ -->
+    <div class="page" id="page-hashtags">
+      <div class="section-title">Trending Hashtags</div>
+      <div class="content-grid">
+        <div>
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="icon">🔍</span> Posts by Hashtag</div>
+            </div>
+            <div class="user-select-wrap" style="border-top:none;border-bottom:1px solid var(--border);">
+              <span style="font-size:0.82rem;color:var(--text-2);flex-shrink:0;">#</span>
+              <input type="text" id="hashtagInput" placeholder="e.g. cassandra" style="flex:1;" onkeydown="if(event.key==='Enter')loadHashtagPosts()"/>
+              <button class="tab-btn active" onclick="loadHashtagPosts()" style="flex-shrink:0;">Search</button>
+            </div>
+            <div class="panel-body" style="max-height:520px;" id="hashtagPostsPanel">
+              <div class="empty">Enter a hashtag to search</div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="section-title">Top 15 Hashtags</div>
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><span class="icon">📈</span> By Post Count</div>
+            </div>
+            <div class="panel-body" style="max-height:520px;" id="fullTrendingPanel">
+              <div class="loading-spinner"><div class="spinner"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════ PAGE: SCHEMA ═══════════ -->
+    <div class="page" id="page-schema">
+      <div class="section-title">Cassandra Schema — Keyspace: social_network</div>
+      <div class="schema-overview" id="schemaView"></div>
+    </div>
+
+  </main>
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+/* ── Config ─────────────────────────────────────────────────────────────────── */
+const API = 'http://127.0.0.1:5000/api';
+let allUsers  = [];
+let currentTab = 'posts';
+let selectedUserId = null;
+
+/* ── Toast ──────────────────────────────────────────────────────────────────── */
+function toast(msg, duration = 3000) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), duration);
+}
+
+/* ── API Status ─────────────────────────────────────────────────────────────── */
+async function checkApi() {
+  const el   = document.getElementById('apiStatus');
+  const text = document.getElementById('apiStatusText');
+  try {
+    const r = await fetch(`${API}/stats`, { signal: AbortSignal.timeout(4000) });
+    if (r.ok) {
+      el.className = 'api-status connected';
+      text.textContent = 'Cassandra Connected';
+      return true;
+    }
+  } catch {}
+  el.className = 'api-status disconnected';
+  text.textContent = 'API Offline';
+  return false;
+}
+
+/* ── Fetch helpers ──────────────────────────────────────────────────────────── */
+async function apiFetch(path) {
+  updateCql(path);
+  const r = await fetch(`${API}${path}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+function updateCql(path) {
+  const map = {
+    '/stats':                  'SELECT COUNT(*) FROM users;\nSELECT COUNT(*) FROM posts;',
+    '/hashtags/trending':      'SELECT hashtag, COUNT(*) as cnt\nFROM hashtag_posts\nGROUP BY hashtag\nORDER BY cnt DESC\nLIMIT 10;',
+    '/users':                  'SELECT * FROM users LIMIT 50;',
+  };
+  let cql = map[path];
+  if (!cql) {
+    if (path.includes('/timeline')) cql = 'SELECT * FROM user_timeline\nWHERE user_id = ?\nORDER BY post_id DESC\nLIMIT 30;';
+    else if (path.includes('/posts') && path.includes('/users/')) cql = 'SELECT * FROM posts\nWHERE user_id = ?\nORDER BY post_id DESC\nLIMIT 20;';
+    else if (path.includes('/followers')) cql = 'SELECT * FROM followers\nWHERE user_id = ?;';
+    else if (path.includes('/activity')) cql = 'SELECT * FROM user_activity\nWHERE user_id = ?\nORDER BY activity_id DESC\nLIMIT 20;';
+    else if (path.includes('/hashtags/')) cql = `SELECT * FROM hashtag_posts\nWHERE hashtag = '${path.split('/hashtags/')[1]?.split('/')[0]}'\nORDER BY post_id DESC\nLIMIT 20;`;
+    else cql = `-- ${path}`;
+  }
+  document.getElementById('lastCql').textContent = cql;
+}
+
+/* ── Page Switching ────────────────────────────────────────────────────────── */
+function switchPage(name) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById('page-' + name).classList.add('active');
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('nav' + name.charAt(0).toUpperCase() + name.slice(1)).classList.add('active');
+
+  if (name === 'hashtags') { loadFullTrending(); }
+  if (name === 'users')    { loadUsers(); }
+  if (name === 'schema')   { renderSchema(); }
+}
+
+/* ── Format Helpers ─────────────────────────────────────────────────────────── */
+function timeAgo(ts) {
+  if (!ts) return '';
+  const diff = (Date.now() - new Date(ts).getTime()) / 1000;
+  if (diff < 60)   return `${Math.floor(diff)}s ago`;
+  if (diff < 3600) return `${Math.floor(diff/60)}m ago`;
+  if (diff < 86400)return `${Math.floor(diff/3600)}h ago`;
+  return `${Math.floor(diff/86400)}d ago`;
+}
+
+function avatarInitials(name) {
+  return (name || '?').slice(0, 2).toUpperCase();
+}
+
+function avatarColor(name) {
+  const colors = [
+    '#7c3aed','#a855f7','#ec4899','#06b6d4','#10b981','#f59e0b','#ef4444','#3b82f6'
+  ];
+  let h = 0;
+  for (const c of (name||'')) h = c.charCodeAt(0) + h * 31;
+  return colors[Math.abs(h) % colors.length];
+}
+
+function renderPostCard(p, showAuthor = true) {
+  const tags = (p.hashtags || []).slice(0, 4).map(t =>
+    `<span class="tag" onclick="searchHashtag('${t}')">#${t}</span>`
+  ).join('');
+  const author = showAuthor ? (p.author || p.username || 'unknown') : '';
+  const color  = avatarColor(author);
+  return `
+    <div class="post-card">
+      ${showAuthor ? `<div class="post-author">
+        <div class="avatar" style="background:${color}">${avatarInitials(author)}</div>
+        <span class="author-name">@${author}</span>
+        <span class="post-time">${timeAgo(p.created_at)}</span>
+      </div>` : `<div style="font-size:0.72rem;color:var(--text-3);margin-bottom:6px;">${timeAgo(p.created_at)}</div>`}
+      <div class="post-content">${p.content || ''}</div>
+      ${tags ? `<div class="post-tags">${tags}</div>` : ''}
+      <div class="post-meta">
+        <span>❤️ ${p.likes ?? 0}</span>
+        <span>🔁 ${p.retweets ?? 0}</span>
+      </div>
+    </div>`;
+}
+
+/* ── Global Feed ─────────────────────────────────────────────────────────────── */
+async function loadGlobalFeed() {
+  const el = document.getElementById('globalFeed');
+  el.innerHTML = '<div class="loading-spinner"><div class="spinner"></div> Loading…</div>';
+  try {
+    // Fetch posts from a few users to build a global feed
+    const users = allUsers.length ? allUsers : await apiFetch('/users?limit=20');
+    const sample = users.slice(0, 8);
+    const postArrays = await Promise.all(
+      sample.map(u => apiFetch(`/users/${u.user_id}/posts?limit=4`).catch(() => []))
+    );
+    const posts = postArrays.flat().sort((a,b) => new Date(b.created_at)-new Date(a.created_at)).slice(0,25);
+    if (!posts.length) { el.innerHTML = '<div class="empty">No posts yet. Run simulate_data.py first!</div>'; return; }
+
+    el.innerHTML = posts.map(p => {
+      const user = sample.find(u => u.user_id === p.user_id);
+      if (user) p.author = user.username;
+      return renderPostCard(p, true);
+    }).join('');
+  } catch(e) {
+    el.innerHTML = `<div class="empty">⚠️ ${e.message}<br><small>Make sure the Flask API is running on port 5000</small></div>`;
+  }
+}
+
+/* ── Stats ────────────────────────────────────────────────────────────────────── */
+async function loadStats() {
+  try {
+    const s = await apiFetch('/stats');
+    animCount('statUsers',   s.total_users);
+    animCount('statPosts',   s.total_posts);
+    animCount('statFollows', s.total_follows);
+    animCount('statHashtags',s.unique_hashtags);
+  } catch {}
+}
+
+function animCount(id, target) {
+  const el = document.getElementById(id);
+  let cur = 0;
+  const step = Math.max(1, Math.ceil(target / 40));
+  const iv = setInterval(() => {
+    cur = Math.min(cur + step, target);
+    el.textContent = cur.toLocaleString();
+    if (cur >= target) clearInterval(iv);
+  }, 30);
+}
+
+/* ── Trending ─────────────────────────────────────────────────────────────────── */
+async function loadTrending() {
+  const el = document.getElementById('trendingPanel');
+  try {
+    const tags = await apiFetch('/hashtags/trending?limit=8');
+    if (!tags.length) { el.innerHTML = '<div class="empty">No data</div>'; return; }
+    const max = tags[0].count;
+    el.innerHTML = tags.map((t, i) => `
+      <div class="hashtag-item" onclick="searchHashtag('${t.hashtag}')">
+        <span class="hashtag-rank">${i+1}</span>
+        <span class="hashtag-name">#${t.hashtag}</span>
+        <div class="hashtag-bar"><div class="hashtag-bar-fill" style="width:${Math.round(t.count/max*100)}%"></div></div>
+        <span class="hashtag-count">${t.count} posts</span>
+      </div>`).join('');
+  } catch {
+    el.innerHTML = '<div class="empty">No data</div>';
+  }
+}
+
+async function loadFullTrending() {
+  const el1 = document.getElementById('fullTrendingPanel');
+  el1.innerHTML = '<div class="loading-spinner"><div class="spinner"></div></div>';
+  try {
+    const tags = await apiFetch('/hashtags/trending?limit=15');
+    if (!tags.length) { el1.innerHTML = '<div class="empty">No data</div>'; return; }
+    const max = tags[0].count;
+    el1.innerHTML = tags.map((t, i) => `
+      <div class="hashtag-item" onclick="document.getElementById('hashtagInput').value='${t.hashtag}';loadHashtagPosts()">
+        <span class="hashtag-rank">${i+1}</span>
+        <span class="hashtag-name">#${t.hashtag}</span>
+        <div class="hashtag-bar"><div class="hashtag-bar-fill" style="width:${Math.round(t.count/max*100)}%"></div></div>
+        <span class="hashtag-count">${t.count}</span>
+      </div>`).join('');
+  } catch {
+    el1.innerHTML = '<div class="empty">No data</div>';
+  }
+}
+
+function searchHashtag(tag) {
+  switchPage('hashtags');
+  document.getElementById('hashtagInput').value = tag;
+  loadHashtagPosts();
+}
+
+async function loadHashtagPosts() {
+  const tag = document.getElementById('hashtagInput').value.trim().replace('#','');
+  if (!tag) return;
+  const el = document.getElementById('hashtagPostsPanel');
+  el.innerHTML = '<div class="loading-spinner"><div class="spinner"></div></div>';
+  try {
+    const posts = await apiFetch(`/hashtags/${encodeURIComponent(tag)}/posts?limit=20`);
+    if (!posts.length) { el.innerHTML = `<div class="empty">No posts found for #${tag}</div>`; return; }
+    el.innerHTML = posts.map(p => renderPostCard(p, true)).join('');
+  } catch(e) {
+    el.innerHTML = `<div class="empty">⚠️ ${e.message}</div>`;
+  }
+}
+
+/* ── Users ────────────────────────────────────────────────────────────────────── */
+async function loadUsers() {
+  const el = document.getElementById('usersPanel');
+  el.innerHTML = '<div class="loading-spinner"><div class="spinner"></div></div>';
+  try {
+    allUsers = await apiFetch('/users?limit=100');
+    populateUserSelect();
+    if (!allUsers.length) { el.innerHTML = '<div class="empty">No users. Run simulate_data.py first!</div>'; return; }
+    el.innerHTML = allUsers.map(u => `
+      <div class="user-item" onclick="viewUser('${u.user_id}')">
+        <div class="avatar" style="background:${avatarColor(u.username)}">${avatarInitials(u.username)}</div>
+        <div class="user-info">
+          <div class="user-name">@${u.username}</div>
+          <div class="user-meta">${u.location || u.email || ''}</div>
+        </div>
+        <div class="user-stats">
+          <span>👥 ${u.followers_count ?? 0}</span>
+          <span>📝 ${u.posts_count ?? 0}</span>
+        </div>
+      </div>`).join('');
+  } catch(e) {
+    el.innerHTML = `<div class="empty">⚠️ ${e.message}</div>`;
+  }
+}
+
+function populateUserSelect() {
+  const sel = document.getElementById('userSelectTimeline');
+  sel.innerHTML = '<option value="">— select a user —</option>' +
+    allUsers.map(u => `<option value="${u.user_id}">@${u.username}</option>`).join('');
+}
+
+function viewUser(uid) {
+  switchPage('timeline');
+  const sel = document.getElementById('userSelectTimeline');
+  sel.value = uid;
+  onUserChange();
+}
+
+async function onUserChange() {
+  const uid = document.getElementById('userSelectTimeline').value;
+  if (!uid) return;
+  selectedUserId = uid;
+  await Promise.all([loadProfile(uid), loadFollowers(uid), loadTabContent()]);
+}
+
+async function loadProfile(uid) {
+  const data = document.getElementById('profileData');
+  const empty= document.getElementById('profileEmpty');
+  try {
+    const u = await apiFetch(`/users/${uid}`);
+    empty.style.display = 'none';
+    data.style.display  = 'block';
+    data.innerHTML = `
+      <div style="text-align:center;margin-bottom:16px;">
+        <div class="avatar" style="width:56px;height:56px;font-size:1.2rem;margin:0 auto 10px;background:${avatarColor(u.username)}">${avatarInitials(u.username)}</div>
+        <div style="font-weight:700;font-size:1rem;">@${u.username}</div>
+        <div style="font-size:0.78rem;color:var(--text-2);margin-top:4px;">${u.email || ''}</div>
+        <div style="font-size:0.78rem;color:var(--text-3);margin-top:2px;">📍 ${u.location || 'Unknown'}</div>
+      </div>
+      <div style="font-size:0.8rem;color:var(--text-2);line-height:1.55;margin-bottom:12px;">${u.bio || ''}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center;">
+        ${[['📝','Posts',u.posts_count],['👥','Followers',u.followers_count],['➡️','Following',u.following_count]].map(([i,l,v])=>`
+          <div style="background:var(--bg-2);border-radius:8px;padding:8px;">
+            <div style="font-size:1.1rem;">${i}</div>
+            <div style="font-size:1rem;font-weight:700;color:var(--accent-2);">${v||0}</div>
+            <div style="font-size:0.7rem;color:var(--text-3);">${l}</div>
+          </div>`).join('')}
+      </div>`;
+  } catch {}
+}
+
+async function loadFollowers(uid) {
+  const el = document.getElementById('followersPanel');
+  try {
+    const list = await apiFetch(`/users/${uid}/followers`);
+    if (!list.length) { el.innerHTML = '<div class="empty">No followers yet</div>'; return; }
+    el.innerHTML = list.slice(0,15).map(f => `
+      <div class="follower-item">
+        <div class="avatar" style="width:28px;height:28px;font-size:0.7rem;background:${avatarColor(f.username)}">${avatarInitials(f.username)}</div>
+        <span class="follower-name">@${f.username}</span>
+        <span class="follower-time">${timeAgo(f.followed_at)}</span>
+      </div>`).join('');
+  } catch {}
+}
+
+/* ── Tabs ─────────────────────────────────────────────────────────────────────── */
+function switchTab(tab) {
+  currentTab = tab;
+  ['posts','timeline','activity'].forEach(t => {
+    document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1))
+      .classList.toggle('active', t === tab);
+  });
+  if (selectedUserId) loadTabContent();
+}
+
+async function loadTabContent() {
+  const el = document.getElementById('timelineContent');
+  if (!selectedUserId) { el.innerHTML = '<div class="empty">Select a user</div>'; return; }
+  el.innerHTML = '<div class="loading-spinner"><div class="spinner"></div></div>';
+  try {
+    if (currentTab === 'posts') {
+      const posts = await apiFetch(`/users/${selectedUserId}/posts?limit=20`);
+      if (!posts.length) { el.innerHTML = '<div class="empty">No posts yet</div>'; return; }
+      el.innerHTML = posts.map(p => renderPostCard(p, false)).join('');
+    } else if (currentTab === 'timeline') {
+      const feed = await apiFetch(`/users/${selectedUserId}/timeline?limit=30`);
+      if (!feed.length) { el.innerHTML = '<div class="empty">Empty timeline</div>'; return; }
+      el.innerHTML = feed.map(p => renderPostCard(p, true)).join('');
+    } else {
+      const acts = await apiFetch(`/users/${selectedUserId}/activity?limit=20`);
+      if (!acts.length) { el.innerHTML = '<div class="empty">No activity yet</div>'; return; }
+      const icons = { follow:'👤', like:'❤️', retweet:'🔁', mention:'@' };
+      el.innerHTML = acts.map(a => `
+        <div class="activity-item">
+          <span class="activity-icon">${icons[a.activity_type]||'🔔'}</span>
+          <div>
+            <div class="activity-msg">${a.message || a.activity_type}</div>
+            <div class="activity-time">${timeAgo(a.created_at)}</div>
+          </div>
+        </div>`).join('');
+    }
+  } catch(e) {
+    el.innerHTML = `<div class="empty">⚠️ ${e.message}</div>`;
+  }
+}
+
+/* ── Schema Viewer ────────────────────────────────────────────────────────────── */
+function renderSchema() {
+  const tables = [
+    {
+      name: 'users',
+      cols: [
+        { name:'user_id', type:'UUID', pk:true },
+        { name:'username', type:'TEXT' },
+        { name:'email', type:'TEXT' },
+        { name:'bio', type:'TEXT' },
+        { name:'location', type:'TEXT' },
+        { name:'avatar_url', type:'TEXT' },
+        { name:'followers_count', type:'INT' },
+        { name:'following_count', type:'INT' },
+        { name:'posts_count', type:'INT' },
+        { name:'created_at', type:'TIMESTAMP' },
+      ]
+    },
+    {
+      name: 'posts',
+      cols: [
+        { name:'user_id', type:'UUID', pk:true },
+        { name:'post_id', type:'TIMEUUID', ck:true },
+        { name:'content', type:'TEXT' },
+        { name:'hashtags', type:'LIST<TEXT>' },
+        { name:'likes', type:'INT' },
+        { name:'retweets', type:'INT' },
+        { name:'media_url', type:'TEXT' },
+        { name:'created_at', type:'TIMESTAMP' },
+      ]
+    },
+    {
+      name: 'user_timeline',
+      cols: [
+        { name:'user_id', type:'UUID', pk:true },
+        { name:'post_id', type:'TIMEUUID', ck:true },
+        { name:'author_id', type:'UUID' },
+        { name:'author', type:'TEXT' },
+        { name:'content', type:'TEXT' },
+        { name:'hashtags', type:'LIST<TEXT>' },
+        { name:'likes', type:'INT' },
+        { name:'created_at', type:'TIMESTAMP' },
+      ]
+    },
+    {
+      name: 'followers',
+      cols: [
+        { name:'user_id', type:'UUID', pk:true },
+        { name:'follower_id', type:'UUID', ck:true },
+        { name:'username', type:'TEXT' },
+        { name:'followed_at', type:'TIMESTAMP' },
+      ]
+    },
+    {
+      name: 'hashtag_posts',
+      cols: [
+        { name:'hashtag', type:'TEXT', pk:true },
+        { name:'post_id', type:'TIMEUUID', ck:true },
+        { name:'user_id', type:'UUID' },
+        { name:'username', type:'TEXT' },
+        { name:'content', type:'TEXT' },
+        { name:'likes', type:'INT' },
+        { name:'created_at', type:'TIMESTAMP' },
+      ]
+    },
+    {
+      name: 'user_activity',
+      cols: [
+        { name:'user_id', type:'UUID', pk:true },
+        { name:'activity_id', type:'TIMEUUID', ck:true },
+        { name:'activity_type', type:'TEXT' },
+        { name:'actor_id', type:'UUID' },
+        { name:'actor_name', type:'TEXT' },
+        { name:'message', type:'TEXT' },
+        { name:'created_at', type:'TIMESTAMP' },
+      ]
+    },
+  ];
+
+  document.getElementById('schemaView').innerHTML = tables.map(t => `
+    <div class="schema-table">
+      <div class="schema-table-header">🗄️ ${t.name}</div>
+      ${t.cols.map(c => `
+        <div class="schema-col">
+          <span class="col-name">${c.name}</span>
+          <span class="col-type">${c.type}</span>
+          ${c.pk ? '<span class="pk-badge">PK</span>' : ''}
+          ${c.ck ? '<span class="ck-badge">CK</span>' : ''}
+        </div>`).join('')}
+    </div>`).join('');
+}
+
+/* ── Init ───────────────────────────────────────────────────────────────────── */
+async function init() {
+  const ok = await checkApi();
+  if (ok) {
+    await Promise.all([loadStats(), loadTrending(), loadUsers()]);
+    await loadGlobalFeed();
+  } else {
+    toast('⚠️ Flask API not found. Start app.py first, then refresh.');
+    document.getElementById('globalFeed').innerHTML =
+      '<div class="empty">⚠️ Start the Flask API server first:<br><code style="font-family:var(--mono);font-size:0.78rem;color:var(--teal);">python app.py</code></div>';
+  }
+}
+
+init();
+</script>
+</body>
+</html>
